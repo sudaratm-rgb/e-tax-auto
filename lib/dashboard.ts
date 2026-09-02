@@ -6,6 +6,13 @@ export type { Row };
 export type FilterBucket = "sent" | "await" | "error";
 export type DisplayStatus = "sent" | "submitted" | "queued" | "error";
 
+/**
+ * แยกสาเหตุของแถวที่เป็น error ออกเป็น 2 กลุ่มที่ผู้ใช้ต้องทำต่างกัน:
+ *   - "transient" : ระบบ PEAK/INET ขัดข้องชั่วคราว ข้อมูลใบไม่ผิด — กดส่งใหม่ได้เลย
+ *   - "data"      : ข้อมูลลูกค้า (contact) ไม่ผ่าน ต้องแก้ใน PEAK แล้วรีเฟรชก่อนส่งใหม่
+ */
+export type EtaxErrorKind = "transient" | "data";
+
 export interface EtaxStatusEntry {
   status: "issued" | "failed" | "pending" | "unknown";
   resCode: string;
@@ -17,6 +24,26 @@ export interface EtaxStatusEntry {
 export interface Classified {
   filterBucket: FilterBucket;
   display: DisplayStatus;
+  // ระบุเฉพาะเมื่อ filterBucket === "error"
+  errorKind?: EtaxErrorKind;
+}
+
+/**
+ * resCode จาก callback/ผลส่ง ที่ถือว่าเป็น "ระบบขัดข้องชั่วคราว" ไม่ใช่ปัญหาข้อมูลใบ:
+ *   600 = "API Queue Service Authen Error" (PEAK auth เข้าคิวของ INET ไม่ผ่าน — เจอเป็นชุดใหญ่)
+ *   500 = "PEAK internal server error. Please contact our support team"
+ *   ""  = ส่งไม่ถึง PEAK ตั้งแต่แรก (network / ตรวจสถานะเอกสารไม่สำเร็จ) — ลองใหม่ได้
+ * ที่เหลือ (เช่น 303 Send E-Tax Invoice Incomplete + eTaxErrorType) = INET ตีกลับเพราะ
+ * ข้อมูล contact ไม่ถูกต้อง แม้ pre-check ฝั่งเราจะผ่าน — ต้องแก้ข้อมูลก่อน
+ */
+const TRANSIENT_RES_CODES = new Set(["600", "500", ""]);
+
+export function etaxErrorKind(es: EtaxStatusEntry | undefined): EtaxErrorKind {
+  if (es?.status === "failed") {
+    return TRANSIENT_RES_CODES.has(String(es.resCode ?? "")) ? "transient" : "data";
+  }
+  // ไม่มีผลส่งจริง -> error มาจาก pre-check contact เท่านั้น
+  return "data";
 }
 
 /**
@@ -39,9 +66,9 @@ export interface Classified {
 export function classifyRow(row: Row, es: EtaxStatusEntry | undefined): Classified {
   const st = es?.status;
   if (st === "issued") return { filterBucket: "sent", display: "sent" };
-  if (!row.valid) return { filterBucket: "error", display: "error" };
+  if (!row.valid) return { filterBucket: "error", display: "error", errorKind: "data" };
   if (st === "pending") return { filterBucket: "sent", display: "submitted" };
-  if (st === "failed") return { filterBucket: "error", display: "error" };
+  if (st === "failed") return { filterBucket: "error", display: "error", errorKind: etaxErrorKind(es) };
   return { filterBucket: "await", display: "queued" };
 }
 

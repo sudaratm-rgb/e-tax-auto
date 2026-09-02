@@ -143,7 +143,7 @@ export default function Home() {
     () =>
       rawRows.map((r) => {
         const es = etaxStatus[r.code];
-        const { filterBucket, display } = classifyRow(r, es);
+        const { filterBucket, display, errorKind } = classifyRow(r, es);
         // ยังไม่เคยมีผลส่งจริง (es.status "unknown"/ไม่มี es เลย) -> โชว์เหตุผลจากการตรวจ
         // contact/approve (r.reason) เพราะเป็นข้อมูล actionable กว่า ส่วนที่เคยมีผลส่ง
         // จริงแล้ว (sent/pending/error จาก callback) ต้องยึด es.message เสมอ ไม่ว่า r.valid ณ
@@ -153,7 +153,7 @@ export default function Home() {
         // ข้อความจากการตรวจสอบครั้งนี้ที่ทำให้ดูขัดแย้งกับ badge "Sent"
         const hasRealSendResult = Boolean(es) && es!.status !== "unknown";
         const noteText = hasRealSendResult ? es!.message || r.reason : r.reason;
-        return { ...r, filterBucket, display, lastAttempt: es?.timestamp || "", noteText, pdfUrl: es?.pdfUrl };
+        return { ...r, filterBucket, display, errorKind, lastAttempt: es?.timestamp || "", noteText, pdfUrl: es?.pdfUrl };
       }),
     [rawRows, etaxStatus]
   );
@@ -208,8 +208,18 @@ export default function Home() {
   }, [classified]);
 
   const invalidCount = useMemo(() => classified.filter((r) => !r.valid).length, [classified]);
-  const retryableCodes = useMemo(
-    () => classified.filter((r) => r.valid && r.filterBucket === "error").map((r) => r.code),
+  // ใบที่ error เพราะระบบ PEAK/INET ขัดข้องชั่วคราว (เช่น "API Queue Service Authen Error") —
+  // ข้อมูลใบไม่ผิด กดส่งใหม่ได้เลยเมื่อฝั่ง PEAK กลับมาปกติ
+  const transientErrorCodes = useMemo(
+    () =>
+      classified
+        .filter((r) => r.valid && r.filterBucket === "error" && r.errorKind === "transient")
+        .map((r) => r.code),
+    [classified]
+  );
+  // ใบที่ error เพราะข้อมูลลูกค้าไม่ผ่าน (pre-check หรือ INET ตีกลับ) — ต้องแก้ contact ก่อน
+  const dataErrorCount = useMemo(
+    () => classified.filter((r) => r.filterBucket === "error" && r.errorKind === "data").length,
     [classified]
   );
 
@@ -314,9 +324,9 @@ export default function Home() {
   };
 
   const onResendAllErrors = () => {
-    if (retryableCodes.length === 0) return;
-    if (!confirm(`ยืนยันส่ง e-Tax ซ้ำจำนวน ${retryableCodes.length} ใบ?`)) return;
-    sendCodes(retryableCodes);
+    if (transientErrorCodes.length === 0) return;
+    if (!confirm(`ยืนยันส่ง e-Tax ซ้ำจำนวน ${transientErrorCodes.length} ใบ?`)) return;
+    sendCodes(transientErrorCodes);
   };
 
   // สำหรับใบที่ตรวจสอบใน PEAK UI แล้วพบว่าออก e-Tax สำเร็จจริง แต่แอปไม่เคยได้ callback
@@ -413,25 +423,32 @@ export default function Home() {
 
       <SummaryBanner from={from} to={to} total={classified.length} sent={counts.sent} awaitCount={counts.await} errorCount={counts.error} />
 
-      {invalidCount > 0 && (
-        <div className="alert warn">
+      {(dataErrorCount > 0 || transientErrorCodes.length > 0) && (
+        <div className={"alert" + (dataErrorCount > 0 ? " warn" : "")}>
           <div className="ico">
             <Icon.Alert size={16} />
           </div>
           <div className="alert-body">
-            <div className="alert-title">พบ {invalidCount} รายการที่ไม่ผ่านการตรวจสอบข้อมูลลูกค้า</div>
-            <div className="alert-sub">
-              ต้องแก้ไขข้อมูล contact ใน PEAK ก่อนจึงจะส่ง e-Tax ได้
-              {retryableCodes.length > 0 ? ` · มีอีก ${retryableCodes.length} ใบที่ส่งไม่สำเร็จ พร้อมส่งใหม่` : ""}
-            </div>
+            {dataErrorCount > 0 && (
+              <>
+                <div className="alert-title">พบ {dataErrorCount} รายการที่ต้องแก้ไขข้อมูลลูกค้าก่อนส่ง</div>
+                <div className="alert-sub">ต้องแก้ไขข้อมูล contact ใน PEAK แล้วกดรีเฟรช จึงจะส่ง e-Tax ได้</div>
+              </>
+            )}
+            {transientErrorCodes.length > 0 && (
+              <div className={dataErrorCount > 0 ? "alert-sub" : "alert-title"}>
+                มี {transientErrorCodes.length} ใบที่ส่งไม่สำเร็จเพราะระบบ PEAK/INET ขัดข้องชั่วคราว (เช่น &quot;API Queue
+                Service Authen Error&quot;) — ข้อมูลใบไม่ผิด กดส่งใหม่ได้เลย
+              </div>
+            )}
           </div>
           <div className="alert-actions">
             <button className="btn sm" onClick={() => applyPick("all", "error")}>
               ดูรายการที่มีปัญหา
             </button>
-            {retryableCodes.length > 0 && (
+            {transientErrorCodes.length > 0 && (
               <button className="btn sm danger" disabled={sendLoading} onClick={onResendAllErrors}>
-                <Icon.Send size={12} /> Resend ที่ส่งไม่ผ่าน ({retryableCodes.length})
+                <Icon.Send size={12} /> ส่งใหม่ที่ขัดข้องชั่วคราว ({transientErrorCodes.length})
               </button>
             )}
           </div>

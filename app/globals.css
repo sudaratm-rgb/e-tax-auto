@@ -289,6 +289,11 @@ table.tx { width: 100%; border-collapse: separate; border-spacing: 0; font-size:
 .status.pending { background: var(--warn-soft); color: var(--warn); }
 .status.submitted { background: var(--info-soft); color: var(--info); }
 
+/* ป้ายย่อยบอกชนิดของ error: ต้องแก้ข้อมูล vs รอส่งใหม่ (ระบบขัดข้องชั่วคราว) */
+.err-kind { display: inline-flex; align-items: center; margin-left: 8px; font-size: 10px; font-weight: 600; padding: 2px 7px; border-radius: 999px; letter-spacing: 0.02em; white-space: nowrap; }
+.err-kind.transient { background: var(--warn-soft); color: var(--warn); }
+.err-kind.data { background: var(--danger-soft); color: var(--danger); }
+
 .tx .amt { font-family: "IBM Plex Sans", sans-serif; font-weight: 500; text-align: right; font-variant-numeric: tabular-nums; }
 .tx .when { color: var(--text-3); font-size: 12px; white-space: nowrap; }
 .tx .note { color: var(--text-2); font-size: 12px; max-width: 260px; }

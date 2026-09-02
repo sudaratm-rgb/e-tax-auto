@@ -2,15 +2,18 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { Icon } from "./icons";
-import { fmtAmount, type DisplayStatus, type FilterBucket, type Row } from "@/lib/dashboard";
+import { fmtAmount, type DisplayStatus, type EtaxErrorKind, type FilterBucket, type Row } from "@/lib/dashboard";
 
 export interface ClassifiedRow extends Row {
   filterBucket: FilterBucket;
   display: DisplayStatus;
+  errorKind?: EtaxErrorKind;
   lastAttempt: string;
   noteText: string;
   pdfUrl?: string;
 }
+
+const ERR_KIND_LABEL: Record<EtaxErrorKind, string> = { transient: "รอส่งใหม่", data: "ต้องแก้ข้อมูล" };
 
 const STATUS_LABEL: Record<string, string> = { all: "ทั้งหมด", sent: "ส่งสำเร็จ", await: "รอส่ง", error: "ผิดพลาด" };
 const DISPLAY_LABEL: Record<DisplayStatus, string> = { sent: "Sent", submitted: "Sent", queued: "Await", error: "Error" };
@@ -303,6 +306,9 @@ export function TxTable({
                     </td>
                     <td>
                       <span className={"status " + DISPLAY_CLASS[r.display]}>{DISPLAY_LABEL[r.display]}</span>
+                      {r.display === "error" && r.errorKind && (
+                        <span className={"err-kind " + r.errorKind}>{ERR_KIND_LABEL[r.errorKind]}</span>
+                      )}
                       {r.pdfUrl && (
                         <a
                           className="view-link"

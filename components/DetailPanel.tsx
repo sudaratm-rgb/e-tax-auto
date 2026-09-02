@@ -105,6 +105,13 @@ export function DetailPanel({ row, onClose, onResend, onMarkSent, resending }: P
 
               {row.display === "error" && row.noteText && (
                 <div className="error-block">
+                  {row.errorKind && (
+                    <div className="em" style={{ fontWeight: 600, marginBottom: 4 }}>
+                      {row.errorKind === "transient"
+                        ? "ระบบ PEAK/INET ขัดข้องชั่วคราว — ข้อมูลใบไม่ผิด กดส่ง e-Tax ใบนี้ใหม่ได้เลย"
+                        : "ต้องแก้ไขข้อมูลลูกค้าใน PEAK ก่อน แล้วกดรีเฟรช จึงจะส่งใหม่ได้"}
+                    </div>
+                  )}
                   <div className="em">{row.noteText}</div>
                 </div>
               )}
