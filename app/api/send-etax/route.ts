@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { settings } from "@/lib/config";
 import { getPeakClient, PeakAPIError } from "@/lib/peakClient";
-import { fetchApprovedCodes, type ContactType } from "@/lib/receipts";
+import { fetchApprovedCodes, mapWithConcurrency, type ContactType } from "@/lib/receipts";
 import * as sendLog from "@/lib/sendLog";
 
 interface SendResult {
@@ -38,6 +38,9 @@ export async function POST(req: NextRequest) {
   const contacts: Record<string, { name?: string; type?: ContactType }> =
     body.contacts && typeof body.contacts === "object" ? body.contacts : {};
 
+  const issuedDates: Record<string, string> =
+    body.issuedDates && typeof body.issuedDates === "object" ? body.issuedDates : {};
+
   const results: SendResult[] = [];
   const already = force ? new Set<string>() : await sendLog.sentCodes();
   const client = getPeakClient();
@@ -53,11 +56,13 @@ export async function POST(req: NextRequest) {
     return p;
   };
 
+  // ส่งขนานแบบจำกัดจำนวน — มากเกินไปจะเจอ resCode 600 จาก PEAK
+  const sendWorkers = Math.max(1, Number(process.env.SEND_WORKERS) || 4);
+
   try {
-    for (const code of codes) {
+    const perCode = await mapWithConcurrency(codes, sendWorkers, async (code): Promise<SendResult> => {
       if (already.has(code)) {
-        results.push({ code, success: false, skipped: true, message: "ข้าม: เคยส่งสำเร็จแล้ว" });
-        continue;
+        return { code, success: false, skipped: true, message: "ข้าม: เคยส่งสำเร็จแล้ว" };
       }
       try {
         // ตรวจซ้ำที่นี่เสมอก่อนส่งจริง: อนุมัติแล้วหรือยัง — ไม่พึ่งพาผลตรวจจาก /api/fetch
@@ -66,17 +71,17 @@ export async function POST(req: NextRequest) {
         // หมายเหตุ: ฟิลด์ status ใน GET /Receipts?code= เชื่อถือไม่ได้สำหรับเลขที่ใช้ซ้ำ
         // (คืน "Draft" ผิดทั้งที่อนุมัติแล้วจริง) จึงต้องใช้ list status param แทนเสมอ
         // ไม่ใช้ receipt.status ตรง ๆ
-        const receipt = await client.getReceipt(code);
-        const issuedDate = receipt?.issuedDate;
+        // issuedDate จาก client (แถวในตารางมีอยู่แล้ว) ช่วยตัด GET /Receipts?code= ออก —
+        // ปลอดภัยเพราะยังต้องอยู่ใน list Approve ของวันนั้นจริง วันที่ผิด = ถูกข้าม
+        let issuedDate = issuedDates[code];
+        if (!issuedDate) issuedDate = (await client.getReceipt(code))?.issuedDate;
         const approvedSet = issuedDate ? await approvedCodesForDay(issuedDate) : new Set<string>();
         if (!issuedDate || !approvedSet.has(code)) {
-          results.push({ code, success: false, skipped: true, message: "ข้าม: เอกสารยังไม่อนุมัติ (Draft)" });
-          continue;
+          return { code, success: false, skipped: true, message: "ข้าม: เอกสารยังไม่อนุมัติ (Draft)" };
         }
       } catch (exc) {
         if (!(exc instanceof PeakAPIError)) throw exc;
-        results.push({ code, success: false, message: `ตรวจสถานะเอกสารไม่สำเร็จ: ${exc.message}` });
-        continue;
+        return { code, success: false, message: `ตรวจสถานะเอกสารไม่สำเร็จ: ${exc.message}` };
       }
       try {
         // keyReference = code -> PEAK ยิงกลับมาใน header Key-Reference ของ callback
@@ -88,13 +93,14 @@ export async function POST(req: NextRequest) {
           contactName: contacts[code]?.name,
           contactType: contacts[code]?.type,
         });
-        results.push({ code, success: true, message: resDesc });
+        return { code, success: true, message: resDesc };
       } catch (exc) {
         if (!(exc instanceof PeakAPIError)) throw exc; // config ไม่ครบ -> 500 ทั้ง request
         await sendLog.record(code, false, "", exc.message);
-        results.push({ code, success: false, message: exc.message });
+        return { code, success: false, message: exc.message };
       }
-    }
+    });
+    results.push(...perCode);
   } catch (exc) {
     return NextResponse.json({ error: String((exc as Error).message ?? exc) }, { status: 500 });
   }

@@ -278,8 +278,10 @@ export default function Home() {
     // แนบชื่อ/ประเภทลูกค้าที่รู้อยู่แล้ว (จาก /api/fetch รอบนี้) ไปให้ server บันทึกด้วย —
     // เก็บไว้กันชื่อ/ประเภทหายหลังใบนี้ถูกข้ามการดึง contact ซ้ำในครั้งถัดไป (ดู lib/receipts.ts)
     const contacts: Record<string, { name?: string; type?: string }> = {};
+    const issuedDates: Record<string, string> = {};
     for (const code of codes) {
       const r = classified.find((x) => x.code === code);
+      if (r?.issuedDate) issuedDates[code] = r.issuedDate;
       if (r && (r.contactName || r.contactType !== "unknown")) {
         contacts[code] = { name: r.contactName || undefined, type: r.contactType };
       }
@@ -288,7 +290,7 @@ export default function Home() {
       const res = await fetch("/api/send-etax", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ codes, contacts }),
+        body: JSON.stringify({ codes, contacts, issuedDates }),
       });
       const json = await res.json();
       if (!res.ok) {
