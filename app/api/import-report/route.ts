@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+﻿import { NextRequest, NextResponse } from "next/server";
 import * as XLSX from "xlsx";
 import { getPeakClient, PeakAPIError } from "@/lib/peakClient";
 import { buildRow, fetchContacts, mapWithConcurrency } from "@/lib/receipts";
@@ -64,6 +64,13 @@ export const maxDuration = 300;
 export async function POST(req: NextRequest) {
   const formData = await req.formData();
   const file = formData.get("file");
+  // แบ่งประมวลผลเป็นรอบ ๆ — client ส่งไฟล์เดิมซ้ำพร้อม chunkStart/chunkSize ทีละช่วงของใบ "ยังไม่ส่ง"
+  // กัน request เดียวนานเกิน maxDuration (ไฟล์เต็มเดือน ~500 ใบ = หลายนาที) ไม่ส่งมา = ทำทั้งหมดเหมือนเดิม
+  const chunkStartRaw = Number(formData.get("chunkStart"));
+  const chunkSizeRaw = Number(formData.get("chunkSize"));
+  const chunkStart = Number.isFinite(chunkStartRaw) && chunkStartRaw > 0 ? Math.floor(chunkStartRaw) : 0;
+  const chunkSize = Number.isFinite(chunkSizeRaw) && chunkSizeRaw > 0 ? Math.floor(chunkSizeRaw) : Infinity;
+  const isFirstChunk = chunkStart === 0;
   if (!(file instanceof File)) {
     return NextResponse.json({ error: "ไม่พบไฟล์" }, { status: 400 });
   }
@@ -152,6 +159,9 @@ export async function POST(req: NextRequest) {
   // ใช้เอา documentLink มาแสดงด้วย) concurrency ต่ำกว่าปกติ (6 แทน 15) เพราะยิง
   // /Receipts?code= ทีละใบไม่ dedup ได้เลย (ต่างจาก contact) — ยิงถี่เกินไปเสี่ยงชน
   // Client-Token ของ PEAK เอง (resCode 600)
+  const awaitTotal = awaitRaw.length;
+  const awaitAll = awaitRaw;
+  awaitRaw.splice(0, awaitRaw.length, ...awaitAll.slice(chunkStart, chunkStart + chunkSize));
   const client = getPeakClient();
   const receiptResults = await mapWithConcurrency(awaitRaw, 6, async (row) => {
     try {
@@ -163,10 +173,12 @@ export async function POST(req: NextRequest) {
     }
   });
   const validReceipts = receiptResults.map((r) => r.receipt).filter((r): r is Receipt => r !== null);
-  // forceRefresh=true เสมอ — ฟีเจอร์นี้ใช้ตัดสิน "ส่งได้ไหม" ก่อนส่งจริง ความถูกต้องสำคัญ
+  // (เดิม forceRefresh=true เสมอ — เปลี่ยนเป็นใช้ cache เพื่อความเร็ว: ไฟล์เต็มเดือนดึงสดนับร้อยราย
+  // ช้าเกินไป cache อายุ 15 นาที และ client ส่ง forceRefresh=1 มาได้ถ้าต้องการดึงสดจริง ๆ)
+  // เหตุผลเดิม: ฟีเจอร์นี้ใช้ตัดสิน "ส่งได้ไหม" ก่อนส่งจริง ความถูกต้องสำคัญ
   // กว่าความเร็ว ถ้าใช้ cache 15 นาทีเหมือนตารางหลัก จะเจอปัญหาว่าเพิ่งแก้ไขข้อมูล contact
   // ใน PEAK มา (เช่น แก้เลขผู้เสียภาษี) แต่ import ซ้ำยังเห็นข้อมูลเก่าอยู่ ไม่ได้ผลจริง
-  const contactCache = await fetchContacts(client, validReceipts, undefined, true);
+  const contactCache = await fetchContacts(client, validReceipts, undefined, formData.get("forceRefresh") === "1");
   const sent = await sendLog.sentCodes();
 
   const awaitRows = awaitRaw.map((row, i) => {
@@ -201,7 +213,7 @@ export async function POST(req: NextRequest) {
 
   // แถวที่ไฟล์บอกว่า "ส่งแล้ว" — ไม่ต้องตรวจสอบ/ยิง PEAK เพิ่ม แสดงข้อมูลดิบจากไฟล์ไปเลย
   // (documentLink ว่างไว้ ไม่คุ้มยิง API เพิ่มอีกเป็นพันครั้งแค่เพื่อลิงก์ใบที่ส่งไปแล้ว)
-  const sentRows = sentRaw.map((row) => ({
+  const sentRows = (isFirstChunk ? sentRaw : []).map((row) => ({
     ...row,
     documentLink: "",
     alreadySent: true,
@@ -213,12 +225,13 @@ export async function POST(req: NextRequest) {
 
   // เทียบใบที่รายงานบอกว่า "ส่งแล้ว" กับ log ของเราเอง — ใบไหนเรายังไม่มีประวัติว่าส่งสำเร็จ
   // (เช่น ส่งผ่าน PEAK UI ตรง ๆ ไม่ผ่านแอปนี้) ให้ไว้ sync/บันทึกทับสถานะได้
-  const needsReconcile = [...new Set(sentCodesInFile)].filter((code) => !sent.has(code));
+  const needsReconcile = isFirstChunk ? [...new Set(sentCodesInFile)].filter((code) => !sent.has(code)) : [];
 
   const totalDataRows = json.length - headerRowIdx - 1;
   return NextResponse.json({
     total: totalDataRows,
-    awaitCount: awaitRows.length,
+    awaitCount: awaitTotal,
+    awaitTotal,
     rows,
     sentInFileCount: sentCodesInFile.length,
     needsReconcile,

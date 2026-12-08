@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import { useRef, useState } from "react";
 import { Icon } from "./icons";
@@ -86,6 +86,7 @@ function categoryOf(r: AwaitRow, oc: RowOutcome | undefined): FilterKey {
 export function ImportReportPanel() {
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [progress, setProgress] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ImportResult | null>(null);
   const [fileName, setFileName] = useState("");
@@ -118,19 +119,49 @@ export function ImportReportPanel() {
     setLoading(true);
     setOpen(true);
     try {
-      const formData = new FormData();
-      formData.append("file", file);
-      const res = await fetch("/api/import-report", { method: "POST", body: formData });
-      const json = await res.json();
-      if (!res.ok) {
-        setError(json.error || `ผิดพลาด: ${res.status}`);
-        return;
-      }
-      setResult(json);
+      // แบ่งส่งเป็นรอบ ๆ (ทีละ CHUNK_SIZE ใบที่ยังไม่ส่ง) กัน request เดียวนานเกินเวลาของ server
+      // รอบแรกคืนแถว "ส่งแล้ว"/needsReconcile ด้วย รอบถัด ๆ ไปคืนเฉพาะแถวที่รอส่งของช่วงนั้น
+      const CHUNK_SIZE = 60;
+      let first: ImportResult | null = null;
+      const awaitRows: AwaitRow[] = [];
+      const sentRows: AwaitRow[] = [];
+      let chunkStart = 0;
+      let awaitTotal = 0;
+      do {
+        const formData = new FormData();
+        formData.append("file", file);
+        formData.append("chunkStart", String(chunkStart));
+        formData.append("chunkSize", String(CHUNK_SIZE));
+        const res = await fetch("/api/import-report", { method: "POST", body: formData });
+        // server ที่ล้ม/timeout (เช่น Vercel เกิน maxDuration) ตอบเป็นข้อความธรรมดา ไม่ใช่ JSON
+        // — อ่านเป็น text ก่อนแล้วค่อย parse เพื่อไม่ให้เห็นแค่ "Unexpected token 'A'"
+        const text = await res.text();
+        let json: any;
+        try {
+          json = JSON.parse(text);
+        } catch {
+          setError(
+            `server ตอบกลับผิดปกติ (HTTP ${res.status}) — น่าจะประมวลผลนานเกินเวลาที่กำหนดหรือ server ล้ม: ${text.slice(0, 120)}`
+          );
+          return;
+        }
+        if (!res.ok) {
+          setError(json.error || `ผิดพลาด: ${res.status}`);
+          return;
+        }
+        awaitTotal = json.awaitTotal ?? json.awaitCount ?? 0;
+        const rows = json.rows as AwaitRow[];
+        if (chunkStart === 0) first = json as ImportResult; // รอบแรกมีแถว "ส่งแล้ว" + needsReconcile
+        for (const r of rows) (r.alreadySent ? sentRows : awaitRows).push(r);
+        chunkStart += CHUNK_SIZE;
+        setProgress(awaitTotal > 0 ? `${Math.min(chunkStart, awaitTotal)}/${awaitTotal}` : "");
+      } while (chunkStart < awaitTotal);
+      if (first) setResult({ ...first, rows: [...awaitRows, ...sentRows] });
     } catch (exc) {
       setError(`เชื่อมต่อ server ไม่ได้: ${exc}`);
     } finally {
       setLoading(false);
+      setProgress("");
     }
   };
 
@@ -323,7 +354,7 @@ export function ImportReportPanel() {
             <div style={{ padding: 18 }}>
               {loading && (
                 <div className="notice">
-                  <Icon.Refresh size={14} className="spin" /> กำลังอ่านไฟล์ + ตรวจสอบข้อมูล contact ของทุกใบที่รอส่ง...
+                  <Icon.Refresh size={14} className="spin" /> กำลังอ่านไฟล์ + ตรวจสอบข้อมูล contact ของทุกใบที่รอส่ง...{progress && ` (${progress} ใบ)`}
                 </div>
               )}
               {polling && (
