@@ -51,7 +51,17 @@ function getPool(): Pool {
     // default ของ pg คือ max 10 connections — ไม่พอสำหรับ fetchContacts ที่ยิง cache-lookup
     // query พร้อมกันหลักร้อยตัวตอนดึงช่วงวันที่กว้าง (เช่น 10 วันมีได้หลายร้อย contact ไม่ซ้ำ)
     // ทำให้ query ต้องรอคิวรับ connection แทนที่จะยิงพร้อมกันได้จริง
-    globalForDb.__pgPool = new Pool({ connectionString, max: 30 });
+    globalForDb.__pgPool = new Pool({
+      connectionString,
+      max: 30,
+      // ไม่ตั้งไว้ = รอต่อ TCP ตามค่า OS (นานมาก) แล้วค่อยขึ้น ETIMEDOUT — ตัดให้เร็วขึ้นและให้ pool
+      // ทิ้ง connection ค้างที่ pooler ฝั่ง Supabase อาจตัดไปแล้วก่อนจะเอาไปใช้ซ้ำ
+      connectionTimeoutMillis: 10_000,
+      idleTimeoutMillis: 30_000,
+      keepAlive: true,
+    });
+    // idle client ที่ถูกตัดจากฝั่ง server จะ emit 'error' — ถ้าไม่มี listener Node จะ crash ทั้ง process
+    globalForDb.__pgPool.on("error", (err) => console.warn("[db] idle connection error:", err.message));
   }
   return globalForDb.__pgPool;
 }
@@ -62,7 +72,13 @@ function ensureSchema(): Promise<void> {
     const sql = readFileSync(path.join(process.cwd(), "db", "schema.sql"), "utf-8");
     globalForDb.__pgSchemaReady = getPool()
       .query(sql)
-      .then(() => undefined);
+      .then(() => undefined)
+      .catch((err) => {
+        // ห้าม cache promise ที่ล้มเหลวไว้ — ไม่งั้นต่อ DB พลาดครั้งเดียว (เช่น ETIMEDOUT ชั่วคราว)
+        // ทุก query หลังจากนั้นจะพังด้วย error เดิมจนกว่าจะ restart server
+        globalForDb.__pgSchemaReady = undefined;
+        throw err;
+      });
   }
   return globalForDb.__pgSchemaReady;
 }
