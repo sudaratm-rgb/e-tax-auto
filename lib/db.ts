@@ -1,10 +1,10 @@
-/**
- * เชื่อมต่อ PostgreSQL — เป็นแหล่งความจริงหลักของ send_log/etax_callbacks (ดู lib/sendLog.ts)
- * เพราะ deploy บน Vercel แล้ว filesystem ของโปรเจกต์ read-only ตอนรันจริง เขียนไฟล์ .jsonl
- * แบบเดิมไม่ได้อีกต่อไป — DATABASE_URL จึงจำเป็นเสมอ ไม่ใช่แค่เสริมแล้ว
+﻿/**
+ * เน€เธเธทเนเธญเธกเธ•เนเธญ PostgreSQL โ€” เน€เธเนเธเนเธซเธฅเนเธเธเธงเธฒเธกเธเธฃเธดเธเธซเธฅเธฑเธเธเธญเธ send_log/etax_callbacks (เธ”เธน lib/sendLog.ts)
+ * เน€เธเธฃเธฒเธฐ deploy เธเธ Vercel เนเธฅเนเธง filesystem เธเธญเธเนเธเธฃเน€เธเธเธ•เน read-only เธ•เธญเธเธฃเธฑเธเธเธฃเธดเธ เน€เธเธตเธขเธเนเธเธฅเน .jsonl
+ * เนเธเธเน€เธ”เธดเธกเนเธกเนเนเธ”เนเธญเธตเธเธ•เนเธญเนเธ โ€” DATABASE_URL เธเธถเธเธเธณเน€เธเนเธเน€เธชเธกเธญ เนเธกเนเนเธเนเนเธเนเน€เธชเธฃเธดเธกเนเธฅเนเธง
  *
- * ตารางอื่น (receipt_checks, contact_cache) ยังเป็น audit/cache เสริมเหมือนเดิม เขียนผ่าน
- * safeDbWrite() ที่ไม่ throw ถ้าพลาด เพราะไม่ใช่แหล่งความจริงหลัก
+ * เธ•เธฒเธฃเธฒเธเธญเธทเนเธ (receipt_checks, contact_cache) เธขเธฑเธเน€เธเนเธ audit/cache เน€เธชเธฃเธดเธกเน€เธซเธกเธทเธญเธเน€เธ”เธดเธก เน€เธเธตเธขเธเธเนเธฒเธ
+ * safeDbWrite() เธ—เธตเนเนเธกเน throw เธ–เนเธฒเธเธฅเธฒเธ” เน€เธเธฃเธฒเธฐเนเธกเนเนเธเนเนเธซเธฅเนเธเธเธงเธฒเธกเธเธฃเธดเธเธซเธฅเธฑเธ
  */
 import { readFileSync } from "fs";
 import path from "path";
@@ -18,16 +18,16 @@ const globalForDb = globalThis as unknown as {
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);
 
 /**
- * ผู้ให้บริการ Postgres แบบ cloud (Supabase/Neon ฯลฯ) มักส่ง cert chain ที่ root CA ไม่อยู่ใน
- * ชุดที่ Node เชื่อถือ default (self-signed/intermediate) — เจอจริงกับ Supabase pooler:
- * "self-signed certificate in certificate chain" แม้ตั้ง sslmode=require ไว้แล้วก็ตาม เพราะ
- * pg-connection-string เวอร์ชันปัจจุบันเริ่มตีความ require/prefer เป็น verify-full (ตรวจ cert
- * เต็มรูปแบบ) — ต้องบังคับใช้ความหมายเดิมของ libpq (เข้ารหัสอย่างเดียว ไม่ verify cert) ผ่าน
- * uselibpqcompat=true ถึงจะต่อผ่าน
+ * เธเธนเนเนเธซเนเธเธฃเธดเธเธฒเธฃ Postgres เนเธเธ cloud (Supabase/Neon เธฏเธฅเธฏ) เธกเธฑเธเธชเนเธ cert chain เธ—เธตเน root CA เนเธกเนเธญเธขเธนเนเนเธ
+ * เธเธธเธ”เธ—เธตเน Node เน€เธเธทเนเธญเธ–เธทเธญ default (self-signed/intermediate) โ€” เน€เธเธญเธเธฃเธดเธเธเธฑเธ Supabase pooler:
+ * "self-signed certificate in certificate chain" เนเธกเนเธ•เธฑเนเธ sslmode=require เนเธงเนเนเธฅเนเธงเธเนเธ•เธฒเธก เน€เธเธฃเธฒเธฐ
+ * pg-connection-string เน€เธงเธญเธฃเนเธเธฑเธเธเธฑเธเธเธธเธเธฑเธเน€เธฃเธดเนเธกเธ•เธตเธเธงเธฒเธก require/prefer เน€เธเนเธ verify-full (เธ•เธฃเธงเธ cert
+ * เน€เธ•เนเธกเธฃเธนเธเนเธเธ) โ€” เธ•เนเธญเธเธเธฑเธเธเธฑเธเนเธเนเธเธงเธฒเธกเธซเธกเธฒเธขเน€เธ”เธดเธกเธเธญเธ libpq (เน€เธเนเธฒเธฃเธซเธฑเธชเธญเธขเนเธฒเธเน€เธ”เธตเธขเธง เนเธกเน verify cert) เธเนเธฒเธ
+ * uselibpqcompat=true เธ–เธถเธเธเธฐเธ•เนเธญเธเนเธฒเธ
  *
- * ใช้เฉพาะตอนต่อ host ที่ไม่ใช่ local เท่านั้น — Postgres ที่รันบนเครื่องเอง (127.0.0.1) ปกติ
- * ไม่ได้เปิด SSL ไว้ บังคับ sslmode=require ใส่ไปจะพังทันที ("server does not support SSL
- * connections") จึงต้องแยกกรณี local ออกไปเลย ไม่แตะ connection string
+ * เนเธเนเน€เธเธเธฒเธฐเธ•เธญเธเธ•เนเธญ host เธ—เธตเนเนเธกเนเนเธเน local เน€เธ—เนเธฒเธเธฑเนเธ โ€” Postgres เธ—เธตเนเธฃเธฑเธเธเธเน€เธเธฃเธทเนเธญเธเน€เธญเธ (127.0.0.1) เธเธเธ•เธด
+ * เนเธกเนเนเธ”เนเน€เธเธดเธ” SSL เนเธงเน เธเธฑเธเธเธฑเธ sslmode=require เนเธชเนเนเธเธเธฐเธเธฑเธเธ—เธฑเธเธ—เธต ("server does not support SSL
+ * connections") เธเธถเธเธ•เนเธญเธเนเธขเธเธเธฃเธ“เธต local เธญเธญเธเนเธเน€เธฅเธข เนเธกเนเนเธ•เธฐ connection string
  */
 function normalizeConnectionString(raw: string): string {
   try {
@@ -37,36 +37,71 @@ function normalizeConnectionString(raw: string): string {
     if (!url.searchParams.has("sslmode")) url.searchParams.set("sslmode", "require");
     return url.toString();
   } catch {
-    return raw; // parse ไม่ได้ (รูปแบบแปลก) -> ใช้ค่าดิบไปตามเดิม
+    return raw; // parse เนเธกเนเนเธ”เน (เธฃเธนเธเนเธเธเนเธเธฅเธ) -> เนเธเนเธเนเธฒเธ”เธดเธเนเธเธ•เธฒเธกเน€เธ”เธดเธก
   }
+}
+
+/** error เธฃเธฐเธ”เธฑเธ "เธ•เนเธญเนเธกเนเธ•เธดเธ”/เธซเธฅเธธเธ”เธฃเธฐเธซเธงเนเธฒเธเธ•เนเธญ" (เนเธกเนเนเธเน SQL เธเธดเธ”) โ€” เธฅเธญเธเนเธซเธกเนเนเธ”เนเธเธฅเธญเธ”เธ เธฑเธขเน€เธเธฃเธฒเธฐ query เธขเธฑเธเนเธกเนเธ–เธนเธเธฃเธฑเธ */
+function isConnectError(err: unknown): boolean {
+  const e = err as { code?: string; message?: string; errors?: unknown[] };
+  const msg = e?.message ?? "";
+  return (
+    e?.code === "ETIMEDOUT" ||
+    e?.code === "ECONNRESET" ||
+    e?.code === "ECONNREFUSED" ||
+    Array.isArray(e?.errors) || // AggregateError เธเธฒเธ happy-eyeballs เธ—เธตเนเธ•เนเธญเธ—เธธเธ address เนเธกเนเธ•เธดเธ”
+    /connection timeout|Connection terminated|timeout expired/i.test(msg)
+  );
+}
+
+/**
+ * pool.query เธฅเธญเธเนเธซเธกเนเธญเธตเธ 2 เธเธฃเธฑเนเธ (เธฃเธญ 0.5s/1.5s) เน€เธกเธทเนเธญ "เธ•เนเธญ DB เนเธกเนเธ•เธดเธ”" โ€” เน€เธเธญเธเธฃเธดเธเธงเนเธฒ Supabase pooler
+ * เธชเธฐเธ”เธธเธ”เน€เธเนเธเธเธฑเธ เน (ETIMEDOUT / connection timeout) เธเธฃเธฑเนเธเน€เธ”เธตเธขเธงเธเนเธ—เธณเนเธซเนเธ”เธถเธเธเนเธญเธกเธนเธฅเธ—เธฑเนเธเธฃเธญเธเธฅเนเธกเน€เธซเธฅเธง
+ * เธฅเธญเธเนเธซเธกเนเธ—เธฑเธเธ—เธตเธกเธฑเธเธเนเธฒเธ เนเธเนเธเธฑเธ query เธ—เธตเนเธเนเธฒเธ pool.query เน€เธ—เนเธฒเธเธฑเนเธ (เนเธกเนเนเธเน transaction เธ—เธตเน checkout client เน€เธญเธ)
+ */
+function wrapQueryWithRetry(pool: Pool): void {
+  const original = pool.query.bind(pool) as (...args: unknown[]) => Promise<unknown>;
+  (pool as unknown as { query: unknown }).query = async (...args: unknown[]) => {
+    const delays = [500, 1500];
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await original(...args);
+      } catch (err) {
+        if (attempt >= delays.length || !isConnectError(err)) throw err;
+        console.warn(`[db] เธ•เนเธญเนเธกเนเธ•เธดเธ” (${(err as Error).message}) โ€” เธฅเธญเธเนเธซเธกเนเธเธฃเธฑเนเธเธ—เธตเน ${attempt + 1}`);
+        await new Promise((r) => setTimeout(r, delays[attempt]));
+      }
+    }
+  };
 }
 
 function getPool(): Pool {
   if (!globalForDb.__pgPool) {
     const rawConnectionString = process.env.DATABASE_URL;
     if (!rawConnectionString) {
-      throw new Error("ไม่พบ DATABASE_URL ใน .env — ตั้งค่า connection string ของ PostgreSQL ก่อนใช้งาน");
+      throw new Error("เนเธกเนเธเธ DATABASE_URL เนเธ .env โ€” เธ•เธฑเนเธเธเนเธฒ connection string เธเธญเธ PostgreSQL เธเนเธญเธเนเธเนเธเธฒเธ");
     }
     const connectionString = normalizeConnectionString(rawConnectionString);
-    // default ของ pg คือ max 10 connections — ไม่พอสำหรับ fetchContacts ที่ยิง cache-lookup
-    // query พร้อมกันหลักร้อยตัวตอนดึงช่วงวันที่กว้าง (เช่น 10 วันมีได้หลายร้อย contact ไม่ซ้ำ)
-    // ทำให้ query ต้องรอคิวรับ connection แทนที่จะยิงพร้อมกันได้จริง
+    // default เธเธญเธ pg เธเธทเธญ max 10 connections โ€” เนเธกเนเธเธญเธชเธณเธซเธฃเธฑเธ fetchContacts เธ—เธตเนเธขเธดเธ cache-lookup
+    // query เธเธฃเนเธญเธกเธเธฑเธเธซเธฅเธฑเธเธฃเนเธญเธขเธ•เธฑเธงเธ•เธญเธเธ”เธถเธเธเนเธงเธเธงเธฑเธเธ—เธตเนเธเธงเนเธฒเธ (เน€เธเนเธ 10 เธงเธฑเธเธกเธตเนเธ”เนเธซเธฅเธฒเธขเธฃเนเธญเธข contact เนเธกเนเธเนเธณ)
+    // เธ—เธณเนเธซเน query เธ•เนเธญเธเธฃเธญเธเธดเธงเธฃเธฑเธ connection เนเธ—เธเธ—เธตเนเธเธฐเธขเธดเธเธเธฃเนเธญเธกเธเธฑเธเนเธ”เนเธเธฃเธดเธ
     globalForDb.__pgPool = new Pool({
       connectionString,
       max: 30,
-      // ไม่ตั้งไว้ = รอต่อ TCP ตามค่า OS (นานมาก) แล้วค่อยขึ้น ETIMEDOUT — ตัดให้เร็วขึ้นและให้ pool
-      // ทิ้ง connection ค้างที่ pooler ฝั่ง Supabase อาจตัดไปแล้วก่อนจะเอาไปใช้ซ้ำ
-      connectionTimeoutMillis: 10_000,
+      // เนเธกเนเธ•เธฑเนเธเนเธงเน = เธฃเธญเธ•เนเธญ TCP เธ•เธฒเธกเธเนเธฒ OS (เธเธฒเธเธกเธฒเธ) เนเธฅเนเธงเธเนเธญเธขเธเธถเนเธ ETIMEDOUT โ€” เธ•เธฑเธ”เนเธซเนเน€เธฃเนเธงเธเธถเนเธเนเธฅเธฐเนเธซเน pool
+      // เธ—เธดเนเธ connection เธเนเธฒเธเธ—เธตเน pooler เธเธฑเนเธ Supabase เธญเธฒเธเธ•เธฑเธ”เนเธเนเธฅเนเธงเธเนเธญเธเธเธฐเน€เธญเธฒเนเธเนเธเนเธเนเธณ
+      connectionTimeoutMillis: 15_000,
       idleTimeoutMillis: 30_000,
       keepAlive: true,
     });
-    // idle client ที่ถูกตัดจากฝั่ง server จะ emit 'error' — ถ้าไม่มี listener Node จะ crash ทั้ง process
+    // idle client เธ—เธตเนเธ–เธนเธเธ•เธฑเธ”เธเธฒเธเธเธฑเนเธ server เธเธฐ emit 'error' โ€” เธ–เนเธฒเนเธกเนเธกเธต listener Node เธเธฐ crash เธ—เธฑเนเธ process
     globalForDb.__pgPool.on("error", (err) => console.warn("[db] idle connection error:", err.message));
+    wrapQueryWithRetry(globalForDb.__pgPool);
   }
   return globalForDb.__pgPool;
 }
 
-/** สร้างตาราง (ถ้ายังไม่มี) จาก db/schema.sql — รันครั้งเดียวต่อ process แล้ว cache ผลไว้ */
+/** เธชเธฃเนเธฒเธเธ•เธฒเธฃเธฒเธ (เธ–เนเธฒเธขเธฑเธเนเธกเนเธกเธต) เธเธฒเธ db/schema.sql โ€” เธฃเธฑเธเธเธฃเธฑเนเธเน€เธ”เธตเธขเธงเธ•เนเธญ process เนเธฅเนเธง cache เธเธฅเนเธงเน */
 function ensureSchema(): Promise<void> {
   if (!globalForDb.__pgSchemaReady) {
     const sql = readFileSync(path.join(process.cwd(), "db", "schema.sql"), "utf-8");
@@ -74,8 +109,8 @@ function ensureSchema(): Promise<void> {
       .query(sql)
       .then(() => undefined)
       .catch((err) => {
-        // ห้าม cache promise ที่ล้มเหลวไว้ — ไม่งั้นต่อ DB พลาดครั้งเดียว (เช่น ETIMEDOUT ชั่วคราว)
-        // ทุก query หลังจากนั้นจะพังด้วย error เดิมจนกว่าจะ restart server
+        // เธซเนเธฒเธก cache promise เธ—เธตเนเธฅเนเธกเน€เธซเธฅเธงเนเธงเน โ€” เนเธกเนเธเธฑเนเธเธ•เนเธญ DB เธเธฅเธฒเธ”เธเธฃเธฑเนเธเน€เธ”เธตเธขเธง (เน€เธเนเธ ETIMEDOUT เธเธฑเนเธงเธเธฃเธฒเธง)
+        // เธ—เธธเธ query เธซเธฅเธฑเธเธเธฒเธเธเธฑเนเธเธเธฐเธเธฑเธเธ”เนเธงเธข error เน€เธ”เธดเธกเธเธเธเธงเนเธฒเธเธฐ restart server
         globalForDb.__pgSchemaReady = undefined;
         throw err;
       });
@@ -83,7 +118,7 @@ function ensureSchema(): Promise<void> {
   return globalForDb.__pgSchemaReady;
 }
 
-/** ต่อ DB + รับประกันว่ามีตารางแล้ว ก่อนคืน pool ให้ query ต่อ */
+/** เธ•เนเธญ DB + เธฃเธฑเธเธเธฃเธฐเธเธฑเธเธงเนเธฒเธกเธตเธ•เธฒเธฃเธฒเธเนเธฅเนเธง เธเนเธญเธเธเธทเธ pool เนเธซเน query เธ•เนเธญ */
 export async function getDb(): Promise<Pool> {
   const pool = getPool();
   await ensureSchema();
@@ -91,16 +126,16 @@ export async function getDb(): Promise<Pool> {
 }
 
 /**
- * ใช้ห่อการเขียนลง DB ที่เป็น audit/cache เสริมเท่านั้น (receipt_checks, contact_cache) —
- * ถ้าต่อ DB ไม่ได้หรือ query พลาด จะ log แค่ warning ไม่ throw ต่อ เพราะไม่ใช่แหล่งความจริงหลัก
- * (ต่างจาก send_log/etax_callbacks ใน lib/sendLog.ts ที่ throw ตรง ๆ เพราะเป็นสำเนาเดียวของ
- * "ใบนี้ส่งแล้วหรือยัง")
+ * เนเธเนเธซเนเธญเธเธฒเธฃเน€เธเธตเธขเธเธฅเธ DB เธ—เธตเนเน€เธเนเธ audit/cache เน€เธชเธฃเธดเธกเน€เธ—เนเธฒเธเธฑเนเธ (receipt_checks, contact_cache) โ€”
+ * เธ–เนเธฒเธ•เนเธญ DB เนเธกเนเนเธ”เนเธซเธฃเธทเธญ query เธเธฅเธฒเธ” เธเธฐ log เนเธเน warning เนเธกเน throw เธ•เนเธญ เน€เธเธฃเธฒเธฐเนเธกเนเนเธเนเนเธซเธฅเนเธเธเธงเธฒเธกเธเธฃเธดเธเธซเธฅเธฑเธ
+ * (เธ•เนเธฒเธเธเธฒเธ send_log/etax_callbacks เนเธ lib/sendLog.ts เธ—เธตเน throw เธ•เธฃเธ เน เน€เธเธฃเธฒเธฐเน€เธเนเธเธชเธณเน€เธเธฒเน€เธ”เธตเธขเธงเธเธญเธ
+ * "เนเธเธเธตเนเธชเนเธเนเธฅเนเธงเธซเธฃเธทเธญเธขเธฑเธ")
  */
 export async function safeDbWrite(fn: (db: Pool) => Promise<void>): Promise<void> {
   try {
     const db = await getDb();
     await fn(db);
   } catch (exc) {
-    console.warn("[db] เขียนลง PostgreSQL ไม่สำเร็จ (ไม่กระทบการทำงานหลัก):", exc);
+    console.warn("[db] เน€เธเธตเธขเธเธฅเธ PostgreSQL เนเธกเนเธชเธณเน€เธฃเนเธ (เนเธกเนเธเธฃเธฐเธ—เธเธเธฒเธฃเธ—เธณเธเธฒเธเธซเธฅเธฑเธ):", exc);
   }
 }
