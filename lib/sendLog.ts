@@ -213,6 +213,22 @@ export async function recent(limit: number = 200): Promise<SentLogEntry[]> {
   return res.rows.map(rowToEntry);
 }
 
+/**
+ * ใช้ตัดสินใจ auto-retry: จำนวนครั้งที่ callback ตีกลับแบบชั่วคราว (600/500) ของ code นี้ใน
+ * `hours` ชั่วโมงล่าสุด + เคยออกใบสำเร็จแล้วหรือยัง (callback 200 — ถ้าสำเร็จแล้วห้ามส่งซ้ำเด็ดขาด)
+ */
+export async function retryState(code: string, hours: number = 24): Promise<{ transientFails: number; issued: boolean }> {
+  const db = await getDb();
+  const res = await db.query<{ fails: string; issued: boolean }>(
+    `SELECT count(*) FILTER (WHERE phase='callback' AND success=false AND res_code IN ('600','500')
+                             AND created_at > now() - ($2 || ' hours')::interval) AS fails,
+            COALESCE(bool_or(phase='callback' AND success=true AND res_code='200'), false) AS issued
+     FROM send_log WHERE code = $1`,
+    [code, String(hours)]
+  );
+  return { transientFails: Number(res.rows[0]?.fails ?? 0), issued: Boolean(res.rows[0]?.issued) };
+}
+
 /** entry การส่งล่าสุดต่อ code (รวมผลที่ callback บันทึกทับ phase=callback) */
 export async function latestSendByCode(): Promise<Map<string, SentLogEntry>> {
   const db = await getDb();

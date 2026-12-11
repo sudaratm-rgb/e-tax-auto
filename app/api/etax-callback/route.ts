@@ -1,5 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import * as sendLog from "@/lib/sendLog";
+import { settings } from "@/lib/config";
+import { getPeakClient, PeakAPIError } from "@/lib/peakClient";
+
+export const maxDuration = 60;
 
 /**
  * รับผล 'ออกใบจริง' แบบ async ที่ PEAK/INET ยิงกลับมา (ต้องเป็น public URL)
@@ -51,8 +55,38 @@ export async function POST(req: NextRequest) {
         xmlUrl: eTaxInvoice.xmlDocument,
       },
     });
+    // PEAK↔INET ขัดข้องชั่วคราว (600/500) — ใบยังไม่ออกจริง ข้อมูลไม่ผิด → ส่งซ้ำให้อัตโนมัติ
+    // จำกัด AUTO_RETRY_MAX ครั้ง/24 ชม. (ปิดด้วย AUTO_RETRY_MAX=0) ครั้งถัดไปจะเว้นเท่ากับเวลาที่
+    // INET ใช้ตอบ callback (หลายนาที) จึงเป็น backoff ในตัว ไม่ยิงถี่ซ้ำตอน INET ยังล่ม
+    if (!success && (resCode === "600" || resCode === "500")) {
+      await autoRetry(keyReference);
+    }
   }
   return NextResponse.json({ ok: true });
+}
+
+async function autoRetry(code: string): Promise<void> {
+  const max = process.env.AUTO_RETRY_MAX === undefined ? 3 : Number(process.env.AUTO_RETRY_MAX) || 0;
+  if (max <= 0 || !settings.ETAX_CALLBACK_URL) return;
+  try {
+    const st = await sendLog.retryState(code);
+    // fails รวมครั้งที่เพิ่งบันทึกไปแล้ว: ครั้งที่ 1 ที่ล้มเหลว -> fails=1 -> ส่งซ้ำได้อีก max ครั้ง
+    if (st.issued || st.transientFails > max) return;
+    await new Promise((r) => setTimeout(r, 3000));
+    const resp = await getPeakClient().sendEtaxInvoice({
+      code,
+      callbackUrl: settings.ETAX_CALLBACK_URL,
+      keyReference: code,
+    });
+    await sendLog.record(code, true, String(resp.resCode ?? "200"), `${resp.resDesc ?? "Success"} (auto-retry ${st.transientFails}/${max})`, "accepted");
+  } catch (exc) {
+    // ล้มเหลวตอนส่งซ้ำ ไม่กระทบการตอบ callback — ผู้ใช้ยังกดส่งซ้ำเองได้
+    if (exc instanceof PeakAPIError) {
+      await sendLog.record(code, false, "", `auto-retry ไม่สำเร็จ: ${exc.message}`).catch(() => {});
+    } else {
+      console.error("auto-retry error", exc);
+    }
+  }
 }
 
 /** ดูผล callback (ผลออกใบจริงจาก INET) ที่บันทึกไว้ (ใหม่สุดอยู่บน) */

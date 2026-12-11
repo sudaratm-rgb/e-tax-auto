@@ -299,10 +299,16 @@ export default function Home() {
       }
       const results: SendResult[] = json.results;
       const accepted = results.filter((r) => r.success).map((r) => r.code);
-      setNotice({ kind: "info", text: `📨 ส่งคำขอแล้ว ${json.sent} ใบ — กำลังรอผลออกใบจริงจาก INET...` });
       setSelected(new Set());
-      await pollEtaxResult(accepted);
+      // INET ใช้เวลาออกใบจริงมัธยฐาน ~20 นาที (90% ภายใน ~70 นาที) จึงไม่รอบล็อกหน้าจอ —
+      // เช็คผลสั้น ๆ แค่ 1 รอบเผื่อได้ผลเร็ว แล้วให้ polling เบื้องหลัง (ทุก 20 วิ ตราบที่เปิดหน้านี้)
+      // อัปเดตสถานะเอง ใบที่ INET ตีกลับชั่วคราว (600/500) ระบบส่งซ้ำให้อัตโนมัติฝั่ง server
       await fetchAll(from, to);
+      setNotice({
+        kind: "info",
+        text: `📨 ส่งคำขอแล้ว ${json.sent} ใบ — INET ปกติใช้ ~20–70 นาทีในการออกใบ (เปิดหน้านี้ไว้ สถานะจะอัปเดตเอง) ถ้าถูกตีกลับชั่วคราวระบบจะส่งซ้ำให้อัตโนมัติสูงสุด 3 ครั้ง`,
+      });
+      void accepted;
     } catch (e) {
       setNotice({ kind: "err", text: `เชื่อมต่อ server ไม่ได้: ${e}` });
     } finally {
