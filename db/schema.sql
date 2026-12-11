@@ -61,3 +61,12 @@ CREATE TABLE IF NOT EXISTS contact_cache (
   contact     JSONB NOT NULL,
   fetched_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Client-Token ของ PEAK ที่ใช้ร่วมกันทุก instance (Vercel หลาย lambda + dev ในเครื่อง)
+-- PEAK ให้ token ที่ valid ได้ตัวเดียวต่อ connectId — ถ้าแต่ละ instance mint เอง จะแย่งกัน invalidate
+-- (resCode 600 "Invalid Client Token" / "API Queue Service Authen Error") จึงเก็บตัวกลางไว้ที่นี่
+CREATE TABLE IF NOT EXISTS peak_token (
+  id          INT PRIMARY KEY DEFAULT 1,
+  token       TEXT NOT NULL,
+  minted_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);

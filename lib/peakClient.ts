@@ -93,7 +93,7 @@ export class PeakClient {
     if (this.refreshPromise) {
       return this.refreshPromise;
     }
-    this.refreshPromise = this._doRefresh();
+    this.refreshPromise = this._doRefresh(staleToken ?? this.clientToken);
     try {
       return await this.refreshPromise;
     } finally {
@@ -101,7 +101,47 @@ export class PeakClient {
     }
   }
 
-  private async _doRefresh(): Promise<string> {
+  private async _doRefresh(staleToken?: string): Promise<string> {
+    // ใช้ token กลางใน DB ร่วมกันทุก instance: ล็อกด้วย advisory lock → ถ้า instance อื่น mint
+    // ใหม่ไปแล้ว (token ใน DB ≠ ตัวที่เรารู้ว่าเสีย) ก็หยิบตัวนั้นมาใช้ ไม่ mint ซ้ำ (mint ซ้ำ =
+    // invalidate token ของคนอื่นที่กำลังส่งอยู่ → "Authen Error")
+    // ถ้า DB ใช้ไม่ได้ ถอยกลับไป mint เองแบบเดิม
+    let client: import("pg").PoolClient | null = null;
+    try {
+      const { getDb } = await import("./db");
+      client = await (await getDb()).connect();
+    } catch {
+      client = null;
+    }
+    if (!client) return this._mint();
+    try {
+      await client.query("BEGIN");
+      await client.query("SELECT pg_advisory_xact_lock(7001)");
+      const cur = await client.query<{ token: string }>("SELECT token FROM peak_token WHERE id = 1");
+      const shared = cur.rows[0]?.token;
+      if (shared && shared !== staleToken) {
+        await client.query("COMMIT");
+        this.clientToken = shared;
+        return shared;
+      }
+      const token = await this._mint();
+      await client.query(
+        `INSERT INTO peak_token (id, token, minted_at) VALUES (1, $1, now())
+         ON CONFLICT (id) DO UPDATE SET token = EXCLUDED.token, minted_at = now()`,
+        [token]
+      );
+      await client.query("COMMIT");
+      return token;
+    } catch (exc) {
+      await client.query("ROLLBACK").catch(() => {});
+      if (exc instanceof PeakAPIError) throw exc;
+      return this._mint(); // DB พลาด (เช่น ยังไม่มีตาราง) → mint เองแบบเดิม
+    } finally {
+      client.release();
+    }
+  }
+
+  private async _mint(): Promise<string> {
     const body = {
       peakClientToken: {
         connectId: settings.connectId,
