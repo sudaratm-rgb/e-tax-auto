@@ -98,6 +98,30 @@ export function validateContact(contact: Contact | null | undefined): [boolean, 
     return [false, `ไม่รู้จักประเภท contact (type=${ctype})`];
   }
 
+  // เช็คเพิ่มจากเคสจริงที่ INET ตีกลับ (303): ทุกประเภทรวมบุคคลธรรมดาต้องมีรหัสไปรษณีย์ 5 หลัก
+  // (eTaxErrorType=13), ประเทศเป็นภาษาไทย "ไทย" ถูกปฏิเสธ ต้องเป็น Thailand (=14),
+  // เบอร์โทรขยะ เช่น "0" ถูกปฏิเสธ (=22)
+  if (has(contact, "postCode")) {
+    const pc = String(contact.postCode).trim();
+    if (!/^\d{5}$/.test(pc)) problems.push(`รหัสไปรษณีย์ต้องเป็นตัวเลข 5 หลัก: ${pc}`);
+  } else if (!problems.some((p) => p.includes(FIELD_LABELS.postCode))) {
+    problems.push(`ไม่มี${FIELD_LABELS.postCode}`);
+  }
+  if (has(contact, "country") && /[฀-๿]/.test(String(contact.country))) {
+    problems.push(`ประเทศต้องเป็นภาษาอังกฤษ (เช่น Thailand) ไม่ใช่ "${String(contact.country).trim()}"`);
+  }
+  for (const [field, label] of [
+    ["contactPhoneNumber", "เบอร์โทร"],
+    ["callcenterNumber", "เบอร์โทรสำนักงาน"],
+  ] as const) {
+    if (has(contact, field)) {
+      // ผ่อนปรนตามข้อมูลจริง: INET รับเบอร์แปลก ๆ ได้หลายแบบ (หลายเบอร์ในช่องเดียว, "-",
+      // 09000000000) ที่ถูกตีกลับจริงคือตัวเลขล้วนที่สั้นผิดปกติ เช่น "0" (eTaxErrorType=22)
+      const raw = String(contact[field]).trim();
+      if (/^\d{1,7}$/.test(raw)) problems.push(`${label}ผิดรูปแบบ (สั้นเกินไป): ${raw}`);
+    }
+  }
+
   const [okEmail, emailMsg] = checkEmail(contact.email);
   if (!okEmail) problems.push(emailMsg);
 
