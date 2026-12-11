@@ -216,17 +216,45 @@ export async function recent(limit: number = 200): Promise<SentLogEntry[]> {
 /**
  * ใช้ตัดสินใจ auto-retry: จำนวนครั้งที่ callback ตีกลับแบบชั่วคราว (600/500) ของ code นี้ใน
  * `hours` ชั่วโมงล่าสุด + เคยออกใบสำเร็จแล้วหรือยัง (callback 200 — ถ้าสำเร็จแล้วห้ามส่งซ้ำเด็ดขาด)
+ * + fails500 = จำนวน 500 ทั้งหมดของใบนี้ (500 ซ้ำ ๆ กับใบเดิม = ปัญหาเฉพาะใบใน PEAK ไม่ใช่ชั่วคราว)
  */
-export async function retryState(code: string, hours: number = 24): Promise<{ transientFails: number; issued: boolean }> {
+export async function retryState(
+  code: string,
+  hours: number = 24
+): Promise<{ transientFails: number; fails500: number; issued: boolean }> {
   const db = await getDb();
-  const res = await db.query<{ fails: string; issued: boolean }>(
+  const res = await db.query<{ fails: string; fails500: string; issued: boolean }>(
     `SELECT count(*) FILTER (WHERE phase='callback' AND success=false AND res_code IN ('600','500')
                              AND created_at > now() - ($2 || ' hours')::interval) AS fails,
+            count(*) FILTER (WHERE phase='callback' AND success=false AND res_code='500') AS fails500,
             COALESCE(bool_or(phase='callback' AND success=true AND res_code='200'), false) AS issued
      FROM send_log WHERE code = $1`,
     [code, String(hours)]
   );
-  return { transientFails: Number(res.rows[0]?.fails ?? 0), issued: Boolean(res.rows[0]?.issued) };
+  return {
+    transientFails: Number(res.rows[0]?.fails ?? 0),
+    fails500: Number(res.rows[0]?.fails500 ?? 0),
+    issued: Boolean(res.rows[0]?.issued),
+  };
+}
+
+/**
+ * code ที่ entry ล่าสุดคือ "รับคำขอแล้ว (accepted, 200)" ภายใน `minutes` นาทีล่าสุด = INET ยังมีเวลา
+ * ตอบ callback (ปกติ ~20–70 นาที) — ส่งซ้ำตอนนี้เสี่ยงออกใบซ้ำ จึงใช้กันไว้ที่ server
+ */
+export async function pendingRecently(codes: string[], minutes: number = 90): Promise<Set<string>> {
+  if (codes.length === 0) return new Set();
+  const db = await getDb();
+  const res = await db.query<{ code: string }>(
+    `SELECT code FROM (
+       SELECT DISTINCT ON (code) code, phase, success, res_code, created_at
+       FROM send_log WHERE code = ANY($1::text[]) ORDER BY code, created_at DESC
+     ) t
+     WHERE phase='accepted' AND success AND res_code='200'
+       AND created_at > now() - ($2 || ' minutes')::interval`,
+    [codes, String(minutes)]
+  );
+  return new Set(res.rows.map((r) => r.code));
 }
 
 /** entry การส่งล่าสุดต่อ code (รวมผลที่ callback บันทึกทับ phase=callback) */

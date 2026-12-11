@@ -72,6 +72,9 @@ async function autoRetry(code: string): Promise<void> {
     const st = await sendLog.retryState(code);
     // fails รวมครั้งที่เพิ่งบันทึกไปแล้ว: ครั้งที่ 1 ที่ล้มเหลว -> fails=1 -> ส่งซ้ำได้อีก max ครั้ง
     if (st.issued || st.transientFails > max) return;
+    // 500 ซ้ำ ≥3 ครั้งกับใบเดิม = ปัญหาเฉพาะใบนั้นใน PEAK (ไม่ใช่ INET ล่มชั่วคราว) หยุดส่งซ้ำ
+    // ให้คนตามกับ PEAK Support ต่อ (เช่น RE26113841)
+    if (st.fails500 >= 3) return;
     await new Promise((r) => setTimeout(r, 3000));
     const resp = await getPeakClient().sendEtaxInvoice({
       code,

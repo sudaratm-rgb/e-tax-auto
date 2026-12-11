@@ -43,6 +43,8 @@ export async function POST(req: NextRequest) {
 
   const results: SendResult[] = [];
   const already = force ? new Set<string>() : await sendLog.sentCodes();
+  // ใบที่เพิ่งส่งและยังรอ callback จาก INET (<90 นาที) — ห้ามส่งซ้ำแม้ force เพราะเสี่ยงออกใบซ้ำ
+  const pendingSet = await sendLog.pendingRecently(codes, 90);
   const client = getPeakClient();
 
   // แคช approvedCodes รายวัน กันยิง /Receipts/list?status=3 ซ้ำเวลามีหลายใบออกวันเดียวกัน
@@ -63,6 +65,14 @@ export async function POST(req: NextRequest) {
     const perCode = await mapWithConcurrency(codes, sendWorkers, async (code): Promise<SendResult> => {
       if (already.has(code)) {
         return { code, success: false, skipped: true, message: "ข้าม: เคยส่งสำเร็จแล้ว" };
+      }
+      if (pendingSet.has(code)) {
+        return {
+          code,
+          success: false,
+          skipped: true,
+          message: "ข้าม: เพิ่งส่งและกำลังรอผลจาก INET (ปกติ 20–70 นาที) — รอครบ 90 นาทีก่อนส่งซ้ำ",
+        };
       }
       try {
         // ตรวจซ้ำที่นี่เสมอก่อนส่งจริง: อนุมัติแล้วหรือยัง — ไม่พึ่งพาผลตรวจจาก /api/fetch
